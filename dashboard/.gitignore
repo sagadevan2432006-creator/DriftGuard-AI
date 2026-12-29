@@ -1,0 +1,20 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.vscode/
+.DS_Store
+*.log
+# Environment variables and secrets
+.env
+.env.*
+
+# Dataset files
+data/
+experiments/processed/train_features.csv
+experiments/processed/test_features.csv
+
+# Temporary files
+*.tmp
+*.bak

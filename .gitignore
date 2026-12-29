@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.ipynb_checkpoints/
+.pytest_cache/
+.DS_Store
+# Environment variables and secrets
+.env
+.env.*
+
+# Dataset files
+data/
+experiments/processed/train_features.csv
+experiments/processed/test_features.csv
+
+# Temporary files
+*.tmp
+*.bak
