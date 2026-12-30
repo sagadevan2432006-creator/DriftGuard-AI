@@ -1,71 +1,208 @@
+
+import os
 import pandas as pd
 import numpy as np
 from scipy.stats import ks_2samp
 
-print("=" * 50)
+# ==========================================
+# DRIFTGUARD AI - DATA DRIFT DETECTION
+# ==========================================
+
+print("=" * 60)
 print("DRIFTGUARD AI - DATA DRIFT DETECTION")
-print("=" * 50)
+print("=" * 60)
 
-# Load processed datasets
-train = pd.read_csv("experiments/processed/train_features.csv")
-test = pd.read_csv("experiments/processed/test_features.csv")
+# Project paths
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Compare common numerical features
-common = [
+PROCESSED_DIR = os.path.join(
+    BASE_DIR, "experiments", "processed"
+)
+
+TRAIN_PATH = os.path.join(
+    PROCESSED_DIR, "train_features.csv"
+)
+
+TEST_PATH = os.path.join(
+    PROCESSED_DIR, "test_features.csv"
+)
+
+REPORT_PATH = os.path.join(
+    PROCESSED_DIR, "drift_report.csv"
+)
+
+# ==========================================
+# LOAD DATASETS
+# ==========================================
+
+if not os.path.exists(TRAIN_PATH):
+    raise FileNotFoundError(f"Training file not found: {TRAIN_PATH}")
+
+if not os.path.exists(TEST_PATH):
+    raise FileNotFoundError(f"Test file not found: {TEST_PATH}")
+
+train = pd.read_csv(TRAIN_PATH)
+test = pd.read_csv(TEST_PATH)
+
+print("\nTraining dataset:", train.shape)
+print("Test dataset:", test.shape)
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
+SAMPLE_SIZE = 50000
+RANDOM_STATE = 42
+P_VALUE_LIMIT = 0.05
+KS_DRIFT_LIMIT = 0.10
+
+TEMPORAL_FEATURES = [
+    "TransactionDT",
+    "TransactionDay"
+]
+
+EXCLUDED_COLUMNS = [
+    "TransactionID",
+    "isFraud"
+]
+
+# ==========================================
+# FIND COMMON NUMERICAL FEATURES
+# ==========================================
+
+common_features = [
     col for col in train.columns
-    if col in test.columns
-    and col not in ["TransactionID", "isFraud"]
-    and pd.api.types.is_numeric_dtype(train[col])
-    and pd.api.types.is_numeric_dtype(test[col])
+    if (
+        col in test.columns
+        and col not in EXCLUDED_COLUMNS
+        and pd.api.types.is_numeric_dtype(train[col])
+        and pd.api.types.is_numeric_dtype(test[col])
+    )
 ]
 
 results = []
 
-for col in common:
-    train_values = train[col].dropna()
-    test_values = test[col].dropna()
+# ==========================================
+# PERFORM DRIFT DETECTION
+# ==========================================
+
+for feature in common_features:
+
+    train_values = (
+        pd.to_numeric(train[feature], errors="coerce")
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna()
+    )
+
+    test_values = (
+        pd.to_numeric(test[feature], errors="coerce")
+        .replace([np.inf, -np.inf], np.nan)
+        .dropna()
+    )
 
     if len(train_values) == 0 or len(test_values) == 0:
+        print(f"Skipping {feature}: no valid values.")
         continue
 
-    # Limit samples for faster execution
     train_sample = train_values.sample(
-        min(50000, len(train_values)), random_state=42
+        n=min(SAMPLE_SIZE, len(train_values)),
+        random_state=RANDOM_STATE
     )
+
     test_sample = test_values.sample(
-        min(50000, len(test_values)), random_state=42
+        n=min(SAMPLE_SIZE, len(test_values)),
+        random_state=RANDOM_STATE
     )
 
-    statistic, p_value = ks_2samp(train_sample, test_sample)
+    statistic, p_value = ks_2samp(
+        train_sample,
+        test_sample
+    )
 
-    if p_value < 0.05 and statistic >=0.10:
-        status = "DRIFT DETECTED"
-    else:
-        status = "NO DRIFT"
+    # Identify temporal and ordinary feature drift
     drift_type = (
         "Temporal Drift"
-        if col in ["TransactionDT", "TransactionDay"]
+        if feature in TEMPORAL_FEATURES
         else "Feature Drift"
     )
 
+    drift_detected = (
+        p_value < P_VALUE_LIMIT
+        and statistic >= KS_DRIFT_LIMIT
+    )
+
+    status = (
+        "DRIFT DETECTED"
+        if drift_detected
+        else "NO DRIFT"
+    )
+
+    if not drift_detected:
+        severity = "No Drift"
+    elif statistic >= 0.5:
+        severity = "High"
+    elif statistic >= 0.2:
+        severity = "Medium"
+    else:
+        severity = "Low"
+
     results.append({
-        "Feature": col,
+        "Feature": feature,
         "Drift Type": drift_type,
-        "KS Statistic": statistic,
-        "P-Value": p_value,
-        "Status": status
+        "KS Statistic": round(float(statistic), 6),
+        "P-Value": float(p_value),
+        "Status": status,
+        "Severity": severity,
+        "Train Samples": len(train_values),
+        "Test Samples": len(test_values)
     })
 
-# Display results
+# ==========================================
+# GENERATE REPORT
+# ==========================================
+
 report = pd.DataFrame(results)
 
+if report.empty:
+    raise ValueError("No valid numerical features were available for comparison.")
+
 print("\nDATA DRIFT REPORT")
+print("=" * 60)
+
 print(report.to_string(index=False))
 
-print("\nDrifted features:", (report["Status"] == "DRIFT DETECTED").sum())
-print("Total features checked:", len(report))
+drift_count = (
+    report["Status"] == "DRIFT DETECTED"
+).sum()
 
-# Save report
-report.to_csv("experiments/processed/drift_report.csv", index=False)
+temporal_count = (
+    (report["Drift Type"] == "Temporal Drift")
+    & (report["Status"] == "DRIFT DETECTED")
+).sum()
+
+feature_count = (
+    (report["Drift Type"] == "Feature Drift")
+    & (report["Status"] == "DRIFT DETECTED")
+).sum()
+
+print("\nSUMMARY")
+print("-" * 40)
+print("Total features checked:", len(report))
+print("Total drift detected:", int(drift_count))
+print("Temporal drift detected:", int(temporal_count))
+print("Feature drift detected:", int(feature_count))
+
+# ==========================================
+# SAVE REPORT
+# ==========================================
+
+report.to_csv(
+    REPORT_PATH,
+    index=False
+)
+
+print("\nReport saved successfully:")
+print(REPORT_PATH)
 
 print("\nDRIFT DETECTION COMPLETED!")
+print("=" * 60)
